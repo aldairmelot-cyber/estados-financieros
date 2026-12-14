@@ -951,8 +951,18 @@ const Motor = (() => {
     const acumAnt = prevAnio ? g(prevAnio, "ns") : null;
     if (!prevAnio) alertas.push(`Para el ERI comparativo cargue el balance de ${MESES[mes - 1]} de ${anio - 1}.`);
 
+    // Comparativo de presentación (ESF, notas, indicadores): por defecto el mismo mes del año anterior.
+    // cierreAnt (31-dic anterior) se conserva para el ECP, el EFE y la depreciación del período.
+    const cierreAnt = comp;
+    let compESFAviso = null;
+    const balMismoMes = hist.get(`${anio - 1}-${pad(mes)}`);
+    if (cfg.compESF !== "diciembre" && mes !== 12) {
+      if (balMismoMes) comp = { get: g(balMismoMes, "ns"), bal: balMismoMes, k: "ns", cierre: false, fecha: finDeMes(`${anio - 1}-${pad(mes)}`), fuente: `Archivo ${anio - 1}-${pad(mes)}`, mismoMes: true };
+      else if (comp) compESFAviso = `No está cargado el balance de ${MESES[mes - 1]} de ${anio - 1}: el ESF se compara con el 31 de diciembre de ${anio - 1}.`;
+    }
+
     return {
-      b, periodo, anio, mes, alertas, cfg, comp,
+      b, periodo, anio, mes, alertas, cfg, comp, cierreAnt, compESFAviso,
       actual: { get: g(b, "ns"), cierre: false, fecha: finDeMes(periodo) },
       acum: g(b, "ns"), mesGet, acumAnt, balAnt: prevAnio || null, compAprox,
       dias: Math.round((Date.UTC(anio, mes - 1, ultimoDia(periodo)) - Date.UTC(anio, 0, 1)) / 86400000) + 1,
@@ -1366,8 +1376,8 @@ const Motor = (() => {
 
   /* ------------------------------------------------------------ EFE (método indirecto) */
   function efe(ctx, E, R) {
-    if (!ctx.comp) return { error: "Sin comparativo al 31 de diciembre no se puede construir el Estado de Flujos de Efectivo." };
-    const A = ctx.actual.get, B = ctx.comp.get;
+    if (!ctx.cierreAnt) return { error: "Sin comparativo al 31 de diciembre no se puede construir el Estado de Flujos de Efectivo." };
+    const A = ctx.actual.get, B = ctx.cierreAnt.get;
     const d = (p) => A(p) - B(p); // variación con signo del archivo
     const cfg = ctx.cfg;
     const L = [];
@@ -1535,7 +1545,7 @@ const Motor = (() => {
         endeudamiento: div(PT, AT), concentracion_cp: div(PC, PT), apalancamiento: div(PT, PAT), autonomia: div(PAT, AT) };
       if (i === 0) {
         const T = R.T, ing = T.ingresos[0], costo = T.costo[0], neto = T.neto[0], uo = T.operacional[0];
-        const dep = ctx.comp ? -(ctx.actual.get("1592") - ctx.comp.get("1592")) - (ctx.actual.get("1597") - ctx.comp.get("1597")) - (ctx.actual.get("1698") - ctx.comp.get("1698")) : (ctx.acum("5160") + ctx.acum("5260"));
+        const ci = ctx.cierreAnt; const dep = ci ? -(ctx.actual.get("1592") - ci.get("1592")) - (ctx.actual.get("1597") - ci.get("1597")) - (ctx.actual.get("1698") - ci.get("1698")) : (ctx.acum("5160") + ctx.acum("5260"));
         const ebitda = uo + dep, f = 12 / ctx.mes, dias = ctx.dias;
         Object.assign(v, {
           end_financiero: div(obl, ing * f), margen_bruto: div(T.bruta[0], ing), margen_operacional: div(uo, ing), margen_neto: div(neto, ing),
@@ -4406,11 +4416,12 @@ const VerifDian = (() => {
     if (!periodo || !S.hist.has(periodo)) return null;
     const ctx = Motor.contexto(S.hist, periodo, S.cfg, S.sint);
     const E = Motor.esf(ctx), R = Motor.eri(ctx);
+    const Ecierre = ctx.cierreAnt && ctx.cierreAnt !== ctx.comp ? Motor.esf({ ...ctx, comp: ctx.cierreAnt }) : E;
     const otros = [...S.hist.keys()].filter((p) => p !== periodo);
     const V = Motor.validar(ctx.b, otros, S.cfg.mapeo, { tolRedondeo: S.cfg.tolRedondeo });
     const f1399 = ctx.b.filas.get("1399");
     const alerta1399 = f1399 && f1399.ns > 1 ? f1399.ns : 0;
-    return { ctx, E, R, V, alerta1399 };
+    return { ctx, E, Ecierre, R, V, alerta1399 };
   }
   const nombreSede = (c) => S.cfg.sedes[c.codigo] || c.nombre;
   /** Firmantes vigentes para un corte: el último cambio registrado con fecha "desde" anterior o igual. */
@@ -4449,6 +4460,7 @@ const VerifDian = (() => {
     const tol = Number(S.cfg.tolRedondeo ?? 10);
     if (E.t.dif.some((x) => x != null && Math.abs(x) > tol)) pie.push(`Control: el activo y el pasivo más patrimonio difieren en ${E.t.dif.map(fmt).join(" / ")}. Revise el mapeo.`);
     if (!fB) pie.push("No hay datos del 31 de diciembre anterior: cargue el archivo de enero o el de diciembre del año anterior.");
+    if (ctx.compESFAviso) pie.push(ctx.compESFAviso);
     return { clave: "esf", hoja: "ESF", titulo: "Estado de Situación Financiera", periodoTexto: fB ? `Al ${fechaLarga(fA)} y ${fechaLarga(fB)}` : `Al ${fechaLarga(fA)}`, cols, filas, pie, firmas: true };
   }
 
@@ -4504,7 +4516,7 @@ const VerifDian = (() => {
   }
 
   function modeloECP(D) {
-    const { ctx, E } = D;
+    const { ctx } = D, E = D.Ecierre || D.E;
     const P = Motor.ecp(ctx, E);
     const fA = finDeMes(ctx.periodo);
     const titulo = "Estado de Cambios en el Patrimonio";
@@ -4519,7 +4531,7 @@ const VerifDian = (() => {
   }
 
   function modeloEFE(D) {
-    const { ctx, E, R } = D;
+    const { ctx, R } = D, E = D.Ecierre || D.E;
     const F = Motor.efe(ctx, E, R);
     const fA = finDeMes(ctx.periodo);
     const titulo = "Estado de Flujos de Efectivo – Método Indirecto";
@@ -4822,7 +4834,7 @@ const VerifDian = (() => {
       ${kp("Ventas acumuladas", "$ " + fmt(ing), R.T.ingresos[2] != null ? `${ctx.anio - 1}: $ ${fmt(R.T.ingresos[2])} · ${pct(var_(ing, R.T.ingresos[2])[1])}` : `Mes: $ ${fmt(R.T.ingresos[1])}`)}
       ${kp("Resultado del período", "$ " + fmt(neto), R.T.neto[2] != null ? `${ctx.anio - 1}: $ ${fmt(R.T.neto[2])} · margen ${pct(ing ? neto / ing : null)}` : `Margen neto ${pct(ing ? neto / ing : null)}`)}
       ${kp("Margen bruto", pct(ing ? R.T.bruta[0] / ing : null), `Operacional ${pct(ing ? R.T.operacional[0] / ing : null)}`)}
-      ${kp("Efectivo", "$ " + fmt(ctx.actual.get("11")), ctx.comp ? `31-dic: $ ${fmt(ctx.comp.get("11"))}` : "")}
+      ${kp("Efectivo", "$ " + fmt(ctx.actual.get("11")), ctx.comp ? `${ctx.comp.mismoMes ? MESES[ctx.mes - 1].slice(0, 3) + " " + (ctx.anio - 1) : "31-dic"}: $ ${fmt(ctx.comp.get("11"))}` : "")}
       ${kp("Endeudamiento", pct(E.t.pasivo[0] / E.t.activo[0]), `Razón corriente ${dec(E.t.ac[0] / E.t.pc[0])}`)}
     </div>`;
     // Accesos a los módulos con su dato principal.
@@ -4949,6 +4961,10 @@ const VerifDian = (() => {
       html += `<div class="aviso info"><p>La cuenta 1399 ($${fmt(D.alerta1399)}) se presenta como <b>deudores de difícil cobro en procesos jurídicos</b>, activo no corriente (nota 1.5).
         <button class="btn chico" data-accion="incluir1399" style="margin-left:6px">Volver a incluirla en deudores corrientes</button></p></div>`;
     }
+    const c = D.ctx, dic = S.cfg.compESF === "diciembre";
+    if (c.mes !== 12) html += `<div class="fila" style="gap:6px;margin:0 0 10px;align-items:center"><span class="sub" style="margin:0">Comparar con:</span>
+      <button class="btn chico${dic ? "" : " primario"}" data-accion="compESF-mes">${MESES[c.mes - 1]} de ${c.anio - 1}</button>
+      <button class="btn chico${dic ? " primario" : ""}" data-accion="compESF-dic">31 de diciembre de ${c.anio - 1}</button></div>`;
     return html + modeloHTML(modeloESF(D));
   }
   const vistaERI = (D) => (D ? modeloHTML(modeloERI(D)) : vistaVacia());
@@ -12529,6 +12545,11 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     if (a === "borrar-imp") {
       const per = S.periodo; S.confirmar = null;
       (S.db ? S.db.doc("impuestos/" + per).delete() : Promise.resolve()).then(() => { S.imp.delete(per); render(); }).catch((err) => toast(`No se pudo eliminar: ${err.message || err.code}`));
+      return;
+    }
+    if (a === "compESF-mes" || a === "compESF-dic") {
+      const n = clon(S.cfg); n.compESF = a === "compESF-dic" ? "diciembre" : "mismoMes";
+      guardarConfig(n).then(render);
       return;
     }
     if (a === "separar1399" || a === "incluir1399") {
