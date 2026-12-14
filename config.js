@@ -12,6 +12,13 @@
 window.APP_CONFIG = {
   titulo: "Estados Financieros Districlínicas",
 
+  // Administradores: ven y editan todo y autorizan a otras personas desde el botón "Accesos".
+  // Debe coincidir con la lista de firestore.rules.
+  administradores: ["aldair.melot@gmail.com", "aldairmelot@gmail.com"],
+
+  // Personas que ya tenían acceso antes de la pantalla de accesos (se registran solas la primera vez).
+  accesosIniciales: [{ correo: "malejapaut@gmail.com", nombre: "", rol: "editor" }],
+
   firebase: {
     apiKey: "AIzaSyATpvtGKJi5ffgKimCYn9rqvGX9K78AETc",
     authDomain: "estados-financieros-a0e3b.firebaseapp.com",

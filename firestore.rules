@@ -1,22 +1,47 @@
 rules_version = '2';
 
-// Solo los correos de esta lista pueden leer y escribir la información.
-// Edite la lista y publique las reglas en Firebase → Firestore Database → Reglas.
+// Acceso por correo:
+//  - Los ADMINISTRADORES (lista fija de abajo) ven y editan todo y autorizan a otras personas
+//    desde la app (botón "Accesos" en la barra inferior).
+//  - Las demás personas entran solo si tienen un registro en la colección "accesos"
+//    (el id del documento es su correo en minúsculas). Rol "editor": ve y edita.
+//    Rol "consulta": solo ve.
+// Si cambia la lista de administradores, cámbiela también en config.js y publique estas reglas
+// en Firebase → Firestore Database → Reglas.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function logueado() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function correo() {
+      return request.auth.token.email.lower();
+    }
+    function admin() {
+      return logueado() && correo() in [
+        'aldair.melot@gmail.com',
+        'aldairmelot@gmail.com'
+      ];
+    }
+    function rutaAcceso() {
+      return /databases/$(database)/documents/accesos/$(correo());
+    }
     function autorizado() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() in [
-          'aldair.melot@gmail.com',
-          'aldairmelot@gmail.com',
-          'malejapaut@gmail.com'
-          // , 'otra.persona@districlinicas.com'
-        ];
+      return admin() || (logueado() && exists(rutaAcceso()));
+    }
+    function editor() {
+      return admin() || (logueado() && exists(rutaAcceso()) && get(rutaAcceso()).data.rol == 'editor');
     }
 
-    match /{document=**} {
-      allow read, write: if autorizado();
+    // Lista de personas autorizadas: solo los administradores la modifican.
+    match /accesos/{email} {
+      allow read: if admin() || (logueado() && email == correo());
+      allow write: if admin();
+    }
+
+    // Información contable.
+    match /{coleccion}/{documento=**} {
+      allow read: if coleccion != 'accesos' && autorizado();
+      allow write: if coleccion != 'accesos' && editor();
     }
   }
 }

@@ -72,7 +72,7 @@ La app instalada siempre carga la última versión publicada y usa los mismos da
 
 La app trae dos modos; se elige en `config.js`. **Esta instalación usa el modo compartido** (proyecto Firebase `estados-financieros-a0e3b`).
 
-Para dar acceso a una persona nueva: agregue su correo de Google en `firestore.rules` y en Firebase → Firestore Database → Reglas, y pulse **Publicar**.
+Para dar acceso a una persona nueva: entre con una cuenta administradora, pulse **Accesos** en la barra inferior, escriba el correo de Google y elija el permiso (**Ve y edita** o **Solo consulta**). Para quitarlo, pulse **Quitar**. Los administradores se definen en `config.js` y en `firestore.rules`; si cambian, hay que volver a publicar las reglas en Firebase → Firestore Database → Reglas.
 
 ### Modo local
 

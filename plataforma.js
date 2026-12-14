@@ -164,7 +164,8 @@
           break; // sin conexión u otro error: la app mostrará su propio aviso
         }
       }
-      ponerUsuario(usuario, salir, envolverFirestore(fs));
+      const acceso = await rolDe(fs, usuario);
+      ponerUsuario(usuario, salir, envolverFirestore(fs), acceso, fs);
       return fs;
     })();
     return promesaFirebase;
@@ -239,6 +240,16 @@
   .pf-err{color:#b42318;font-size:13px;margin-top:10px}
   .pf-chip{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;gap:6px;align-items:center;background:#fff;color:#15233f;border:1px solid #dbe3ec;border-radius:99px;padding:4px 6px 4px 12px;font:12.5px "Source Sans 3","Segoe UI",sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.08)}
   .pf-chip button{border:0;background:#e4f4f8;color:#20386e;border-radius:99px;padding:3px 10px;cursor:pointer;font:inherit;font-weight:600}
+  .pf-ancha{max-width:720px;text-align:left;max-height:calc(100vh - 40px);overflow:auto}
+  .pf-form{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 6px}
+  .pf-form input,.pf-form select,.pf-tabla select{border:1px solid #c9d3df;border-radius:6px;padding:8px 10px;font:inherit;color:#15233f;background:#fff}
+  .pf-form input[name=correo]{flex:2 1 220px}.pf-form input[name=nombre]{flex:1 1 150px}
+  .pf-tabla{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+  .pf-tabla th{text-align:left;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#56637a;border-bottom:2px solid #20386e;padding:6px}
+  .pf-tabla td{border-bottom:1px solid #e6ebf1;padding:6px;vertical-align:middle}
+  .pf-tabla .pf-vacio{color:#56637a;text-align:center;padding:14px}
+  .pf-mini{padding:4px 10px;font-size:13px}
+  .pf-nota{font-size:13px}
   @media print{.pf-chip,.pf-portada{display:none!important}}`;
   function estilos() { if (document.getElementById("pf-css")) return; const s = document.createElement("style"); s.id = "pf-css"; s.textContent = CSS; document.head.appendChild(s); }
   const alCargar = (f) => (document.body ? f() : document.addEventListener("DOMContentLoaded", f));
@@ -260,19 +271,97 @@
   }
   function quitarPortada() { const d = document.getElementById("pf-portada"); if (d) d.remove(); }
 
-  function ponerUsuario(u, salir, db) {
-    ponerChip(`<span title="Datos compartidos en la nube">☁ ${escapar(u.email || u.displayName || "Usuario")}</span>`, db, "en la nube (lo verá todo el equipo)", salir);
+  function ponerUsuario(u, salir, db, acceso, fs) {
+    const extra = acceso.admin ? "" : acceso.rol === "consulta" ? " · solo consulta" : "";
+    ponerChip(`<span title="Datos compartidos en la nube">☁ ${escapar(u.email || u.displayName || "Usuario")}${extra}</span>`, db, "en la nube (lo verá todo el equipo)", salir, acceso.admin ? () => panelAccesos(fs, u) : null);
+  }
+
+  /* ------------------------------------------------------------------ accesos por correo */
+  const ADMINS = (CFG.administradores || []).map((c) => String(c).trim().toLowerCase());
+  const esAdmin = (u) => ADMINS.includes(String(u.email || "").toLowerCase());
+  const ROLES = { editor: "Ve y edita", consulta: "Solo consulta" };
+
+  async function rolDe(fs, u) {
+    const correo = String(u.email || "").toLowerCase();
+    if (esAdmin(u)) {
+      // Primera vez: registra a quienes ya tenían acceso con la lista fija anterior.
+      try {
+        const snap = await fs.collection("accesos").get();
+        if (snap.empty) for (const x of CFG.accesosIniciales || []) {
+          const c = String(x.correo || "").trim().toLowerCase();
+          if (c && !ADMINS.includes(c)) await fs.doc("accesos/" + c).set({ correo: c, nombre: x.nombre || "", rol: x.rol === "consulta" ? "consulta" : "editor", agregadoPor: correo, fecha: new Date().toISOString() });
+        }
+      } catch (e) { /* sin conexión: se intenta en la próxima entrada */ }
+      return { admin: true, rol: "admin" };
+    }
+    try { const d = await fs.doc("accesos/" + correo).get(); return { admin: false, rol: (d.exists && d.data().rol) || "editor" }; }
+    catch (e) { return { admin: false, rol: "editor" }; }
+  }
+
+  function panelAccesos(fs, u) {
+    estilos();
+    if (document.getElementById("pf-accesos")) return;
+    const d = document.createElement("div");
+    d.id = "pf-accesos"; d.className = "pf-portada";
+    d.innerHTML = `<div class="pf-caja pf-ancha">
+      <h2>Accesos a la app</h2>
+      <p>Las personas entran con su cuenta de Google usando este mismo enlace. Solo pueden entrar los correos de esta lista.</p>
+      <form class="pf-form">
+        <input type="email" name="correo" placeholder="correo@gmail.com" required autocomplete="off">
+        <input type="text" name="nombre" placeholder="Nombre (opcional)" autocomplete="off">
+        <select name="rol"><option value="editor">Ve y edita</option><option value="consulta">Solo consulta</option></select>
+        <button class="pf-btn" type="submit">Autorizar</button>
+      </form>
+      <div class="pf-err" hidden></div>
+      <table class="pf-tabla"><thead><tr><th>Correo</th><th>Nombre</th><th>Permiso</th><th></th></tr></thead><tbody></tbody></table>
+      <p class="pf-nota">Los administradores (${ADMINS.map(escapar).join(", ")}) siempre tienen acceso completo. Los cambios aplican de inmediato; a quien se le quita el acceso deja de ver la información al recargar.</p>
+      <button class="pf-btn sec" type="button" data-a="cerrar">Cerrar</button>
+    </div>`;
+    const err = d.querySelector(".pf-err"), tbody = d.querySelector("tbody");
+    const mostrarError = (t) => { err.textContent = t; err.hidden = !t; };
+    const fallo = (e) => mostrarError("No se pudo guardar: " + (e && e.code === "permission-denied" ? "su cuenta no tiene permiso de administrador en las reglas de Firebase." : (e.message || e.code || e)));
+    const parar = fs.collection("accesos").onSnapshot((snap) => {
+      const xs = snap.docs.map((x) => ({ id: x.id, ...x.data() })).sort((a, b) => a.id.localeCompare(b.id));
+      tbody.innerHTML = xs.length ? xs.map((x) => `<tr><td>${escapar(x.id)}</td><td>${escapar(x.nombre || "")}</td>
+        <td><select data-rol="${escapar(x.id)}">${Object.entries(ROLES).map(([k, t]) => `<option value="${k}"${(x.rol || "editor") === k ? " selected" : ""}>${t}</option>`).join("")}</select></td>
+        <td><button class="pf-btn sec pf-mini" type="button" data-quitar="${escapar(x.id)}">Quitar</button></td></tr>`).join("")
+        : `<tr><td colspan="4" class="pf-vacio">Todavía no hay personas autorizadas además de los administradores.</td></tr>`;
+    }, (e) => mostrarError("No se pudo leer la lista: " + (e.message || e.code)));
+    const cerrar = () => { parar(); d.remove(); };
+    d.querySelector('[data-a="cerrar"]').onclick = cerrar;
+    d.addEventListener("click", (ev) => { if (ev.target === d) cerrar(); });
+    d.querySelector("form").onsubmit = async (ev) => {
+      ev.preventDefault(); mostrarError("");
+      const f = ev.target, correo = f.correo.value.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) return mostrarError("Escriba un correo válido.");
+      if (ADMINS.includes(correo)) return mostrarError("Ese correo es administrador y ya tiene acceso.");
+      try {
+        await fs.doc("accesos/" + correo).set({ correo, nombre: f.nombre.value.trim(), rol: f.rol.value, agregadoPor: String(u.email || "").toLowerCase(), fecha: new Date().toISOString() });
+        f.reset(); f.correo.focus();
+      } catch (e) { fallo(e); }
+    };
+    tbody.addEventListener("change", async (ev) => {
+      const id = ev.target.dataset.rol; if (!id) return;
+      try { await fs.doc("accesos/" + id).set({ rol: ev.target.value }, { merge: true }); } catch (e) { fallo(e); }
+    });
+    tbody.addEventListener("click", async (ev) => {
+      const id = ev.target.dataset.quitar; if (!id) return;
+      if (!confirm(`¿Quitar el acceso de ${id}?`)) return;
+      try { await fs.doc("accesos/" + id).delete(); } catch (e) { fallo(e); }
+    });
+    document.body.appendChild(d);
+    d.querySelector('input[name="correo"]').focus();
   }
   function ponerRespaldoLocal(db) {
     ponerChip(`<span title="Los datos se guardan solo en este navegador">Datos en este equipo</span>`, db, "en este equipo", null);
   }
 
   /* Chip inferior: estado + Respaldar / Restaurar (+ Salir en modo compartido). */
-  function ponerChip(etiqueta, db, donde, salir) {
+  function ponerChip(etiqueta, db, donde, salir, accesos) {
     alCargar(() => {
       estilos();
       const c = document.createElement("div"); c.className = "pf-chip";
-      c.innerHTML = `${etiqueta}<button type="button" data-a="exp">Respaldar</button><button type="button" data-a="imp">Restaurar</button>${salir ? '<button type="button" data-a="salir">Salir</button>' : ""}<input type="file" accept=".json,application/json" hidden>`;
+      c.innerHTML = `${etiqueta}<button type="button" data-a="exp">Respaldar</button><button type="button" data-a="imp">Restaurar</button>${accesos ? '<button type="button" data-a="accesos">Accesos</button>' : ""}${salir ? '<button type="button" data-a="salir">Salir</button>' : ""}<input type="file" accept=".json,application/json" hidden>`;
       const inp = c.querySelector("input");
       const bExp = c.querySelector('[data-a="exp"]');
       bExp.onclick = async () => {
@@ -286,6 +375,7 @@
       };
       c.querySelector('[data-a="imp"]').onclick = () => inp.click();
       if (salir) c.querySelector('[data-a="salir"]').onclick = salir;
+      if (accesos) c.querySelector('[data-a="accesos"]').onclick = accesos;
       inp.onchange = async () => {
         const f = inp.files[0]; inp.value = ""; if (!f) return;
         try {
