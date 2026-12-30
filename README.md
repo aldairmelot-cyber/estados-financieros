@@ -30,6 +30,8 @@ Con el balance por tercero del año (Años cerrados), el libro auxiliar (Consult
 - entidades financieras a las que hay que pedir el certificado tributario;
 - diferencia en cambio.
 
+Los numerales que piden documentos de terceros traen una **lista de soportes** sugerida según el texto (se puede marcar, quitar y agregar) y una **guía de soportes** en Excel, de uso interno, con los movimientos y pagos de los NIT y cuentas que menciona el numeral. Si piden auxiliares por comprobante, la app arma el anexo desde el libro auxiliar, también de varios años. El plazo puede contarse con los 5 días hábiles de la notificación electrónica (art. 566-1 E.T.) y se registra la prórroga, que solo se suma cuando está concedida.
+
 También genera el borrador de la carta de respuesta en Word, con marcas [COMPLETAR] en lo que debe revisar el contador.
 
 ## Declaraciones de renta

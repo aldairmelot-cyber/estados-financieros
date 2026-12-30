@@ -223,6 +223,9 @@ table.ef tr.control td { color: var(--suave); font-size: 12px; border-bottom: 0;
 .firmas span { display: block; color: var(--suave); }
 .firmas .firma-img { display: block; height: 54px; max-width: 90%; object-fit: contain; margin: -62px auto 8px; }
 .firmas:has(.firma-img) { row-gap: calc(var(--fh, 54px) + 22px); margin-top: calc(var(--fh, 54px) + 22px); }
+.rq-checks { margin-top: 8px; font-size: 13px; display: grid; gap: 3px; }
+.rq-checks > div { display: flex; justify-content: space-between; gap: 6px; align-items: flex-start; }
+.rq-checks .btn { padding: 0 6px; }
 .fm-lista { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .fm-item { border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px; display: flex; flex-direction: column; gap: 8px; background: var(--hoja); }
 .fm-item h3 { font: 700 14px/1.3 var(--f-doc); color: var(--acento); margin: 0; }
@@ -11373,12 +11376,60 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     ["certificados", "Copia escaneada legible de los certificados anuales tributarios de todas las entidades financieras que soporten lo deducido por intereses, comisiones, servicios, GMF, etc."],
     ["cambio", "En caso de tener diferencia en cambio: cuadro explicativo de la diferencia en cambio realizada y no realizada del año {anio}, auxiliares y soportes, en Excel."],
   ];
-  const TIPO_RQ = { eeff: "Estados financieros", mayor: "Libro mayor y balances", balance: "Balance por tercero", pasivos: "Pasivos (R45)", ingresos: "Ingresos brutos (R58)", devoluciones: "Devoluciones (R59)", compras: "Compras de inventarios (R39)", costos: "Costos y gastos (R62 a R66)", retenciones: "Otras retenciones (R106)", certificados: "Certificados financieros", cambio: "Diferencia en cambio", otro: "Otro (manual)" };
+  const TIPO_RQ = { eeff: "Estados financieros", mayor: "Libro mayor y balances", balance: "Balance por tercero", pasivos: "Pasivos (R45)", ingresos: "Ingresos brutos (R58)", devoluciones: "Devoluciones (R59)", compras: "Compras de inventarios (R39)", costos: "Costos y gastos (R62 a R66)", retenciones: "Otras retenciones (R106)", certificados: "Certificados financieros", cambio: "Diferencia en cambio", auxiliar: "Auxiliar por tercero y cuenta", otro: "Otro (manual)" };
   const ESTADOS_RQ = [["pendiente", "Pendiente"], ["proceso", "En proceso"], ["listo", "Listo"], ["noaplica", "No aplica"]];
   const sumarDias = (iso, n) => { if (!iso) return ""; const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const hoyISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const diasEntre = (a, b) => Math.round((Date.parse(b + "T12:00:00Z") - Date.parse(a + "T12:00:00Z")) / 86400000);
-  const venceRQ = (q) => (q.notificado ? sumarDias(q.notificado, Number(q.plazo || 15)) : "");
+  /** Festivos de Colombia (fijos, trasladados al lunes y los que dependen de la Pascua). */
+  const FESTIVOS = new Map();
+  function festivosCO(y) {
+    if (FESTIVOS.has(y)) return FESTIVOS.get(y);
+    const iso = (m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const lunes = (f) => { const d = new Date(f + "T12:00:00Z").getUTCDay(); return d === 1 ? f : sumarDias(f, (8 - d) % 7); };
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const pascua = iso(Math.floor((h + l - 7 * m + 114) / 31), ((h + l - 7 * m + 114) % 31) + 1);
+    const F = new Set([iso(1, 1), iso(5, 1), iso(7, 20), iso(8, 7), iso(12, 8), iso(12, 25), ...[[1, 6], [3, 19], [6, 29], [8, 15], [10, 12], [11, 1], [11, 11]].map(([x, z]) => lunes(iso(x, z))), ...[-3, -2, 43, 64, 71].map((n) => sumarDias(pascua, n))]);
+    FESTIVOS.set(y, F); return F;
+  }
+  function sumarHabiles(iso, n) {
+    let f = iso;
+    while (n > 0) { f = sumarDias(f, 1); const d = new Date(f + "T12:00:00Z").getUTCDay(); if (d !== 0 && d !== 6 && !festivosCO(Number(f.slice(0, 4))).has(f)) n--; }
+    return f;
+  }
+  /** Vencimiento sin prórroga. En la notificación electrónica el plazo corre pasados 5 días hábiles de la entrega del correo (art. 566-1 E.T.). */
+  const venceBaseRQ = (q) => (q.notificado ? sumarDias(q.notifElec === "si" ? sumarHabiles(q.notificado, 5) : q.notificado, Number(q.plazo || 15)) : "");
+  const venceRQ = (q) => { const v = venceBaseRQ(q); return v && q.prorroga === "concedida" ? sumarDias(v, Number(q.prorrogaDias || 0)) : v; };
+  /** Soportes que pide un numeral, según su texto. La persona puede quitar o agregar. */
+  const SOPORTES_RQ = [
+    [/documentos? soportes? electronic|soportes electronicos o facturas/, "Documento soporte electrónico o factura de cada tercero"],
+    [/relacion en (formato )?excel/, "Relación en Excel de los documentos, con CUFE o CUDE"],
+    [/certificados? de retencion/, "Certificados de retención"],
+    [/soportes? del? pago|medios financieros/, "Soportes de pago por medios financieros (art. 771-5)"],
+    [/contrato u oferta|adjuntar contrato|oferta de servicios/, "Contrato u oferta de servicios"],
+    [/cotizacion/, "Cotizaciones"],
+    [/guias? de transporte|manifiestos|remesas/, "Guías de transporte, manifiestos de carga y remesas"],
+    [/ordenes de compra/, "Órdenes de compra"],
+    [/remisiones/, "Remisiones"],
+    [/actas? de recibo/, "Actas de recibo de la mercancía"],
+    [/kardex/, "Kárdex de las referencias compradas"],
+    [/planillas?/, "Planillas de seguridad social de los 12 meses"],
+    [/comprobantes? contables?/, "Comprobante contable"],
+    [/auxiliares/, "Auxiliares por comprobante"],
+    [/acta del maximo organo|acta de (la )?asamblea/, "Acta del máximo órgano social"],
+    [/politica contable/, "Política contable vigente en el año"],
+    [/calculo de la deduccion/, "Cálculo de la deducción y explicación del valor"],
+  ];
+  const soportesRQ = (it) => it.checks || (["otro", "auxiliar"].includes(it.tipo) ? SOPORTES_RQ.filter(([re]) => re.test(nrmRQ(it.texto).replace(/\s+/g, " "))).map(([, t]) => ({ t, ok: false })) : []);
+  /** NIT, cuentas y años que menciona un numeral: con eso se busca en el libro auxiliar. */
+  function datosNumeralRQ(it, q) {
+    const x = nrmRQ(it.texto).replace(/\s+/g, " "), emp = S.cfg.empresa.nit.replace(/\D/g, "").slice(0, 9);
+    const nits = [...new Set([...x.matchAll(/nit\W{0,4}(\d{1,3}(?:[.,]\d{3}){2,3}|\d{6,10})/g)].map((m) => m[1].replace(/\D/g, "")))].filter((n) => n !== emp);
+    const cuentas = [...new Set([...x.matchAll(/cuentas?[^.;:$]{0,90}/g)].flatMap((m) => m[0].match(/\b[1-9]\d{3,7}\b/g) || []))].filter((c) => !/^(19|20)\d\d$/.test(c));
+    const rg = x.match(/\b(20\d\d) a (?:diciembre de )?(20\d\d)\b/), anios = [];
+    if (rg && rg[2] >= rg[1] && rg[2] - rg[1] < 8) for (let y = Number(rg[1]); y <= Number(rg[2]); y++) anios.push(y); else anios.push(q.anio);
+    return { nits, cuentas, anios };
+  }
   const textoItem = (it, q) => String(it.texto || "").replace(/\{anio\}/g, q.anio).replace(/\{renglones\}/g, it.renglones || "");
 
   async function guardarRQ(q) {
@@ -11651,7 +11702,7 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
         : [[`Durante el año gravable ${X.y} la contabilidad no registra diferencia en cambio: no hay movimientos en cuentas de diferencia en cambio (421020 ingreso, 530525 gasto) ni otras cuentas con ese nombre.`]];
       return [{ nombre: "Diferencia en cambio", titulo: `Diferencia en cambio ${X.y}`, aoa, anchos: ctas.length ? [11, 40, 18, 18, 18] : [140], resumen: { texto: ctas.length ? `${ctas.length} cuentas con movimiento: requiere el cuadro con facturas, TRM y pagos.` : "Sin diferencia en cambio registrada.", sinMovimiento: !ctas.length } }];
     },
-    eeff: () => [], otro: () => [],
+    eeff: () => [], otro: () => [], auxiliar: () => [],
   };
   const NECESITA_LIBRO = new Set(["pasivos", "compras", "retenciones", "certificados"]);
   /** Terceros que practicaron retención a la sociedad (cuentas 1355 de retención en la fuente, IVA e ICA), del libro auxiliar. */
@@ -11683,20 +11734,78 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     return { filas, tot, aoa, control };
   }
 
+  /** Movimientos del libro auxiliar con los terceros y cuentas del numeral, año por año, y los pagos o recaudos de esos terceros. */
+  async function movimientosRQ(q, it) {
+    const { nits, cuentas, anios } = datosNumeralRQ(it, q);
+    if (!nits.length) throw new Error("no se encontró un NIT en el texto del numeral. Corrija el texto leído.");
+    const N = new Set(nits), out = { nits, cuentas, anios, faltan: [], filas: [], pagos: [], nombres: {} };
+    for (const y of anios) {
+      if (!unidadesCQ(y).length) { out.faltan.push(y); continue; }
+      CQ.error = "";
+      const L = await esperarDato(() => { if (CQ.error) throw new Error(CQ.error); return datosAnioCQ(y); }, `No se pudo descargar el libro auxiliar de ${y}.`);
+      for (const n of nits) if (L.nits[n]) out.nombres[n] = L.nits[n];
+      const comps = compsCQ(L);
+      for (const i of L.orden) { const r = L.rows[i]; if (N.has(r[F_NIT]) && !L.ci.has(r[F_TIPO]) && (!cuentas.length || cuentas.some((c) => r[F_CTA].startsWith(c)))) out.filas.push({ y, r, cta: L.cuentas[r[F_CTA]] || "", tipo: L.tipos[r[F_TIPO]] || "" }); }
+      for (const c of comps.values()) {
+        const nn = [...c.nits].filter((n) => N.has(n)); if (!nn.length || L.ci.has(c.tipo)) continue;
+        const cb = c.idx.map((i) => L.rows[i]).filter((r) => r[F_CTA].startsWith("11")); if (!cb.length) continue;
+        for (const n of nn) {
+          const rs = c.idx.map((i) => L.rows[i]).filter((r) => r[F_NIT] === n && !r[F_CTA].startsWith("11"));
+          if (!rs.length) continue; // el tercero solo aparece en la línea del banco
+          out.pagos.push({ y, n, fecha: c.fecha, tipo: c.tipo, comp: c.comp, desc: L.tipos[c.tipo] || "", v: rs.reduce((t, r) => t + r[F_D] - r[F_C], 0), ctas: [...new Set(cb.map((r) => `${r[F_CTA]} ${L.cuentas[r[F_CTA]] || ""}`.trim()))].join(" · "), caja: cb.some((r) => r[F_CTA].startsWith("1105")), conc: rs[0][F_CONC] || "" });
+        }
+      }
+    }
+    if (out.faltan.length === anios.length) throw new Error(`falta el libro auxiliar de ${out.faltan.join(", ")} en Consulta de movimientos.`);
+    return out;
+  }
+  function hojaMovRQ(M) {
+    const cab = ["Fecha", "Cuenta", "Nombre de la cuenta", "Tipo", "Comprobante", "NIT", "Tercero", "Concepto", "Factura", "Débito", "Crédito"];
+    let d = 0, c = 0;
+    const filas = M.filas.map(({ r, cta }) => { d += r[F_D]; c += r[F_C]; return [r[F_FEC], r[F_CTA], cta, r[F_TIPO], r[F_COMP], r[F_NIT], M.nombres[r[F_NIT]] || "", r[F_CONC], r[F_FAC], r2a(r[F_D]), r2a(r[F_C])]; });
+    return { nombre: "Auxiliar", titulo: `Auxiliar por comprobante${M.cuentas.length ? `, cuentas ${M.cuentas.join(", ")}` : ""}, ${M.anios.filter((y) => !M.faltan.includes(y)).join(", ")}`, aoa: [cab, ...filas, [], ["", "", "", "", "", "", "", "", "Total", r2a(d), r2a(c)]], anchos: [11, 11, 32, 6, 14, 13, 36, 40, 14, 16, 16], resumen: { texto: `${fmt(filas.length)} movimientos` }, control: M.faltan.length ? [`Falta cargar el libro auxiliar de ${M.faltan.join(", ")}: el anexo está incompleto.`] : [] };
+  }
+  /** Guía interna para buscar los soportes: no va a la DIAN. */
+  async function guiaRQ(q, n) {
+    const it = q.items.find((x) => x.n === n); if (!it) return;
+    try {
+      RQ.error = ""; RQ.ocupado = `Buscando en el libro auxiliar los movimientos del numeral ${n}…`; render();
+      await libreriasRQ(false);
+      const M = await movimientosRQ(q, it), wb = XLSX.utils.book_new();
+      const hoja = (nombre, titulo, aoa, anchos) => { const ws = XLSX.utils.aoa_to_sheet([["DOCUMENTO INTERNO DE TRABAJO: no enviar a la DIAN"], [`Requerimiento ${q.numero} · numeral ${n}`], [titulo], M.faltan.length ? [`Falta el libro auxiliar de ${M.faltan.join(", ")}`] : [], [], ...aoa]); ws["!cols"] = anchos.map((w) => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
+      const h = hojaMovRQ(M);
+      hoja("Movimientos", h.titulo, h.aoa, h.anchos);
+      hoja("Pagos y recaudos", "Comprobantes del tercero con caja o bancos: con esta lista se buscan los soportes de pago", [["Fecha", "Tipo", "Comprobante", "Descripción", "NIT", "Tercero", "Valor del tercero", "Salió de o entró a", "Revisar", "Concepto"], ...M.pagos.map((p) => [p.fecha, p.tipo, p.comp, p.desc, p.n, M.nombres[p.n] || "", r2a(Math.abs(p.v)), p.ctas, p.caja ? "Pasó por caja: revisar el límite del art. 771-5" : "", p.conc])], [11, 6, 14, 26, 13, 36, 16, 40, 40, 40]);
+      if (/relacion en (formato )?excel/.test(nrmRQ(it.texto).replace(/\s+/g, " "))) {
+        const G = new Map();
+        for (const { r } of M.filas) { if (!r[F_FAC]) continue; const k = r[F_NIT] + "|" + r[F_FAC], g = G.get(k) || { f: r[F_FEC], fac: r[F_FAC], nit: r[F_NIT], d: 0, c: 0 }; g.d += r[F_D]; g.c += r[F_C]; if (r[F_FEC] && r[F_FEC] < g.f) g.f = r[F_FEC]; G.set(k, g); }
+        hoja("Relacion por completar", "Borrador de la relación que pide la DIAN: completar lo vacío y confirmar cada factura", [["Tipo de documento", "Prefijo y número", "CUFE o CUDE", "Fecha (según libros)", "NIT", "Tercero", "Fecha de vencimiento", "Débitos", "Créditos", "Saldo a la fecha pedida", "Días de mora"], ...[...G.values()].map((g) => ["", g.fac, "", g.f, g.nit, M.nombres[g.nit] || "", "", r2a(g.d), r2a(g.c), "", ""])], [18, 18, 40, 14, 13, 36, 14, 16, 16, 18, 10]);
+      }
+      const data = XLSX.write(wb, { type: "array", bookType: "xlsx", compression: true });
+      RQ.ocupado = ""; render();
+      await guardarArchivo(`INTERNO_N${String(n).padStart(2, "0")}_Guia_de_soportes_${q.numero}.xlsx`, data);
+      await avanceRQ(q, [n]);
+    } catch (err) { console.error(err); RQ.ocupado = ""; RQ.error = `Numeral ${n}: ${err.message}`; render(); }
+  }
+
   async function anexosRQ(q, soloN) {
     const its = q.items.filter((it) => (soloN == null || it.n === soloN) && it.estado !== "noaplica" && GEN_RQ[it.tipo]);
     const conLibro = its.some((it) => NECESITA_LIBRO.has(it.tipo));
-    const X = await datosRQ(q.anio, conLibro);
+    // Los auxiliares por tercero salen solo del libro: si no hay otros anexos que generar, no se exige el balance del año.
+    let X = null;
+    if (its.some((it) => !["auxiliar", "otro"].includes(it.tipo))) X = await datosRQ(q.anio, conLibro);
     const hojas = [];
     for (const it of its) {
-      try { for (const h of GEN_RQ[it.tipo](X, it)) hojas.push({ ...h, it }); }
+      try {
+        if (it.tipo === "auxiliar") { hojas.push({ ...hojaMovRQ(await movimientosRQ(q, it)), it }); continue; }
+         for (const h of GEN_RQ[it.tipo](X, it)) hojas.push({ ...h, it }); }
       catch (err) { hojas.push({ it, error: err.message }); }
     }
     if (soloN == null) RQ.controles = { ...(RQ.controles || {}), [q.numero]: { hojas, fecha: new Date().toISOString() } };
     return { X, hojas };
   }
   /* ---------- archivos para la DIAN: un archivo por numeral y un ZIP con todo */
-  const ARCH_RQ = { eeff: "Estados_financieros", mayor: "Mayor_y_balances", balance: "Balance_prueba_por_tercero", pasivos: "R45_Pasivos", ingresos: "R58_Ingresos_brutos", devoluciones: "R59_Devoluciones_rebajas_descuentos", compras: "R39_Compras_inventario_y_juego_inventarios", costos: "Costos_y_gastos_por_renglon", retenciones: "R106_Otras_retenciones", certificados: "Entidades_financieras_certificados", cambio: "Diferencia_en_cambio", otro: "Anexo" };
+  const ARCH_RQ = { eeff: "Estados_financieros", mayor: "Mayor_y_balances", balance: "Balance_prueba_por_tercero", pasivos: "R45_Pasivos", ingresos: "R58_Ingresos_brutos", devoluciones: "R59_Devoluciones_rebajas_descuentos", compras: "R39_Compras_inventario_y_juego_inventarios", costos: "Costos_y_gastos_por_renglon", retenciones: "R106_Otras_retenciones", certificados: "Entidades_financieras_certificados", cambio: "Diferencia_en_cambio", auxiliar: "Auxiliar_por_tercero", otro: "Anexo" };
   const NOM_R = { 62: "Costos", 63: "Gastos_administracion", 64: "Gastos_distribucion_y_ventas", 65: "Gastos_financieros", 66: "Otros_gastos_y_deducciones" };
   const renglonesRQ = (it) => String(it.renglones || "62, 63, 64, 65, 66").split(/[^\d]+/).map(Number).filter((n) => n >= 62 && n <= 66);
   const nombreRenglonRQ = (q, it, r) => `N${String(it.n).padStart(2, "0")}_R${r}_${NOM_R[r]}_AG${q.anio}.xlsx`;
@@ -11849,7 +11958,10 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
         else if (it.tipo === "retenciones") faltan.push(`${it.n}. Adjuntar los certificados de retención de cada agente retenedor de la lista.`);
         else if (it.tipo === "certificados") faltan.push(`${it.n}. Pedir y adjuntar el certificado tributario anual de cada entidad de ${nom("xlsx")}.`);
         if (it.tipo === "cambio") faltan.push(`${it.n}. Hay movimiento en cuentas de diferencia en cambio: completar el cuadro con facturas, TRM y pagos, y adjuntar los soportes.`);
-        if (it.tipo === "otro") faltan.push(`${it.n}. ${textoItem(it, q)}`);
+        const sop = soportesRQ(it);
+        if (sop.length) for (const c of sop) { if (!c.ok) faltan.push(`${it.n}. ${c.t}.`); }
+        else if (it.tipo === "otro") faltan.push(`${it.n}. ${textoItem(it, q)}`);
+        for (const h of hs) if (it.tipo === "auxiliar") for (const c of h.control || []) faltan.push(`${it.n}. ${c}`);
       }
       // Soportes cargados en cada numeral (certificados de retención, certificados bancarios…): una carpeta por numeral.
       for (const it of q.items) {
@@ -11892,6 +12004,7 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     if (/renglon(es)? ?6[2-6]\b/.test(x) || /costos y (gastos|deducciones)|costos de venta|gastos de (administracion|ventas|distribucion)|gastos financieros|otros gastos y deducciones/.test(x)) return "costos";
     if (/certificados? (anuales? )?tributari|entidades financieras/.test(x)) return "certificados";
     if (/diferencia en cambio/.test(x)) return "cambio";
+    if (/auxiliares/.test(x) && /\bnit\b/.test(x)) return "auxiliar";
     return "otro";
   }
   /** Interpreta el texto del requerimiento: encabezado, numerales, correos y funcionario que proyectó. */
@@ -11939,7 +12052,7 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
       if (enLinea.length > items.length) items = enLinea;
     }
     for (const it of items) {
-      it.texto = it.texto.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").replace(/[ ,.]+$/, ".").trim();
+      it.texto = it.texto.replace(/^[\s—–-]+/, "").replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").replace(/[ ,.]+$/, ".").trim();
       it.tipo = tipoNumeralRQ(it.texto);
       if (it.tipo === "costos") it.renglones = [...new Set((it.texto.slice(0, 80).match(/\b6[2-6]\b/g) || []))].join(", ");
     }
@@ -11950,7 +12063,8 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     if (!fecha) avisos.push("No se pudo leer la fecha del requerimiento.");
     if (!anio) avisos.push("No se pudo leer el año gravable.");
     if (!items.length) avisos.push("No se encontraron los numerales: agréguelos a mano.");
-    return { numero, fecha, expediente, anio, impuesto, titulo, plazo, correo: correos[0] || "", copia: correos.find((c, i) => i > 0 && c !== correos[0]) || "", proyecto, items, avisos };
+    const notifElec = /NOTIFICAR\s+electr[oó]nicamente/i.test(T) ? "si" : "";
+    return { notifElec, numero, fecha, expediente, anio, impuesto, titulo, plazo, correo: correos[0] || "", copia: correos.find((c, i) => i > 0 && c !== correos[0]) || "", proyecto, items, avisos };
   }
   async function textoPdfRQ(file, avisar) {
     await asegurarLibreria("pdfjsLib", ["https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"]);
@@ -11985,6 +12099,8 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     } finally { try { await worker.terminate(); } catch { /* */ } }
     return { texto, ocr: true };
   }
+  /** Lo que la persona ya trabajó en un numeral y no se debe perder al volver a leer el PDF. */
+  const conservarRQ = (a) => { const o = { estado: a.estado || "pendiente", resp: a.resp || "", notas: a.notas || "" }; for (const k of ["adjuntos", "checks", "respuesta"]) if (a[k] !== undefined) o[k] = a[k]; return o; };
   async function cargarPdfsRQ(files) {
     RQ.error = "";
     for (const file of files) {
@@ -11998,10 +12114,10 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
           : MODELO_RQ.map(([tipo, texto, renglones], i) => ({ n: i + 1, tipo, texto, renglones: renglones || "", estado: "pendiente", resp: "", notas: "" }));
         const q = existente ? { ...existente } : { numero: P.numero, creado: new Date().toISOString() };
         Object.assign(q, { titulo: P.titulo, fecha: P.fecha || q.fecha || "", expediente: P.expediente || q.expediente || "", impuesto: P.impuesto, anio: P.anio || q.anio || new Date().getFullYear() - 1,
-          plazo: q.plazo || P.plazo, notificado: q.notificado || P.fecha || "", correo: P.correo || q.correo || "", copia: P.copia || q.copia || "", proyecto: P.proyecto || q.proyecto || "",
-          avisos: P.avisos, leidoOCR: ocr, textoLeido: texto.slice(0, 60000) });
+          plazo: q.plazo || P.plazo, notificado: q.notificado || P.fecha || "", notifElec: existente ? q.notifElec || "" : P.notifElec, correo: P.correo || q.correo || "", copia: P.copia || q.copia || "", proyecto: P.proyecto || q.proyecto || "",
+          avisos: existente?.notificado ? P.avisos : [...P.avisos, "Confirme la fecha de notificación: se puso la del requerimiento, pero vale la del correo de la DIAN."], leidoOCR: ocr, textoLeido: texto.slice(0, 60000) });
         // Si ya existía, se conservan estado, responsable y notas de los numerales que coinciden.
-        q.items = items.map((it) => { const ant = existente?.items?.find((x) => x.n === it.n && x.tipo === it.tipo); return ant ? { ...it, estado: ant.estado, resp: ant.resp, notas: ant.notas } : it; });
+        q.items = items.map((it) => { const ant = existente?.items?.find((x) => x.n === it.n && x.tipo === it.tipo); return ant ? { ...it, ...conservarRQ(ant) } : it; });
         await guardarRQ(q);
         await subirPdfRQ(q, file, true);
         RQ.sel = q.numero; RQ.nuevo = null;
@@ -12112,20 +12228,23 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
         case "retenciones": t = `Se adjunta en Excel la relación de las otras retenciones por agente retenedor, con el concepto, la base y el valor retenido, por un total de ${m(r.total)}, junto con los certificados de retención expedidos por los agentes retenedores.`; break;
         case "certificados": t = `Se adjuntan copias de los certificados tributarios anuales expedidos por las entidades financieras (${(r.texto || "").replace(/\.$/, "")}) que soportan lo deducido por intereses, comisiones, servicios y GMF.`; break;
         case "cambio": t = r.sinMovimiento ? `Durante el año gravable ${q.anio} la sociedad no realizó operaciones en moneda extranjera; por lo tanto, no registró diferencia en cambio realizada ni no realizada. Se adjunta la certificación firmada por el representante legal, el contador y el revisor fiscal.` : `Se adjunta el cuadro explicativo de la diferencia en cambio realizada y no realizada con sus auxiliares y soportes.`; break;
-        default: t = "Se adjunta la información solicitada.";
+        case "auxiliar": t = `Se adjuntan en Excel los auxiliares por comprobante solicitados${soportesRQ(it).some((c) => c.ok && !/^Auxiliares/.test(c.t)) ? `, y los siguientes soportes: ${soportesRQ(it).filter((c) => c.ok && !/^Auxiliares/.test(c.t)).map((c) => c.t).join("; ")}` : ""}.`; break;
+        default: { const ls = soportesRQ(it).filter((c) => c.ok).map((c) => c.t); t = ls.length ? `Se adjuntan los siguientes soportes: ${ls.join("; ")}.` : soportesRQ(it).length ? "[COMPLETAR: marcar en la app los soportes que se envían]" : "Se adjunta la información solicitada."; }
       }
+      if (it.estado !== "noaplica" && String(it.respuesta || "").trim()) t = `${it.respuesta.trim()} ${t}`;
       if ((it.adjuntos || []).length && it.tipo !== "retenciones" && it.tipo !== "certificados" && it.estado !== "noaplica") t += ` Se adjuntan ${it.adjuntos.length === 1 ? "el soporte" : `${it.adjuntos.length} soportes`}.`;
       return { n: it.n, pedido: textoItem(it, q), resp: t.replace(/\s+/g, " ").trim() };
     });
+    const hay = (t) => q.items.some((it) => it.tipo === t && it.estado !== "noaplica");
     const archivos = q.items.filter((it) => it.estado !== "noaplica" && it.tipo !== "otro").map((it) => (it.tipo === "costos" ? renglonesRQ(it).map((r) => nombreRenglonRQ(q, it, r)).join(", ") : nombreArchRQ(q, it, formatoNumeralRQ(it, A.X) || "pdf"))).join(", ");
     return {
       A, e, rep, cc,
       lugarFecha: `${String(e.domicilio || "Santa Marta").split(",")[0]}, ${new Date().toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" })}`,
       destinatario: ["Señores", "DIRECCIÓN SECCIONAL DE IMPUESTOS Y ADUANAS DE SANTA MARTA", "División de Fiscalización y Liquidación Tributaria Intensiva", q.correo || "", ...(q.copia ? [`Con copia a: ${q.copia}`] : [])].filter(Boolean),
       asunto: [`Respuesta Requerimiento Ordinario No. ${q.numero}${q.fecha ? ` del ${fechaLarga(q.fecha)}` : ""}${q.proyecto ? ` – Proyectó: ${q.proyecto}` : ""}`, `Expediente: ${q.expediente || ""}`, `Contribuyente: ${e.razon} – NIT ${e.nit}`, `${q.impuesto} – Año gravable ${q.anio}`],
-      intro: `${rep?.nombre || ""}, identificada con cédula de ciudadanía No. ${cc || "[COMPLETAR]"}, en calidad de ${rep?.cargo || "representante legal"} de ${e.razon}, sociedad identificada con NIT ${e.nit}, según el certificado de existencia y representación legal que se adjunta, y dentro del término señalado en el artículo 686 del Estatuto Tributario, doy respuesta al requerimiento de la referencia en el orden en que fue formulado:`,
+      intro: `${rep?.nombre || ""}, identificada con cédula de ciudadanía No. ${cc || "[COMPLETAR]"}, en calidad de ${rep?.cargo || "representante legal"} de ${e.razon}, sociedad identificada con NIT ${e.nit}, según el certificado de existencia y representación legal que se adjunta, y dentro del término señalado en el requerimiento${q.prorroga === "concedida" ? " y su prórroga" : ""}, doy respuesta al requerimiento de la referencia en el orden en que fue formulado:`,
       items,
-      anexos: `Un archivo por numeral (${archivos}); estados financieros firmados; copia del libro mayor y balances; certificados de retención y certificados tributarios de las entidades financieras; certificado de existencia y representación legal.`,
+      anexos: [archivos ? `un archivo por numeral (${archivos})` : "soportes de cada numeral", hay("eeff") && "estados financieros firmados", hay("mayor") && "copia del libro mayor y balances", hay("retenciones") && "certificados de retención", hay("certificados") && "certificados tributarios de las entidades financieras", "certificado de existencia y representación legal"].filter(Boolean).join("; ").replace(/^./, (c) => c.toUpperCase()) + ".",
       firma: [rep?.nombre || "", rep?.cargo || "Representante legal", `${e.razon} – NIT ${e.nit}`, "Dirección: CR 13 A 22 26 BRR ALCAZARES, Santa Marta · contabilidad@districlinicas.com"],
     };
   }
@@ -12274,7 +12393,14 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     const pend = q.items.some((it) => it.estado !== "listo" && it.estado !== "noaplica");
     if (!pend || q.respondido) return `<span class="chip ok">Respondido</span>`;
     const d = diasEntre(hoyISO(), v);
-    return `<span class="chip ${d < 0 ? "error" : d <= 5 ? "advertencia" : "info"}">${d < 0 ? `Vencido hace ${-d} días` : d === 0 ? "Vence hoy" : `Vence en ${d} días`} · ${esc(fechaC(v))}</span>`;
+    return `<span class="chip ${d < 0 ? "error" : d <= 5 ? "advertencia" : "info"}">${d < 0 ? `Vencido hace ${-d} días` : d === 0 ? "Vence hoy" : `Vence en ${d} días`} · ${esc(fechaC(v))}</span>${q.prorroga === "solicitada" ? ' <span class="chip info">Prórroga solicitada</span>' : q.prorroga === "concedida" ? ` <span class="chip ok">Prórroga de ${Number(q.prorrogaDias || 0)} días</span>` : q.prorroga === "negada" ? ' <span class="chip gris">Prórroga negada</span>' : ""}`;
+  }
+  /** Lista de soportes de un numeral, con lo que ya se consiguió. */
+  function checksRQ(it, i) {
+    const cs = soportesRQ(it); if (!cs.length && !["otro", "auxiliar"].includes(it.tipo)) return "";
+    return `<div class="rq-checks"><b>Soportes: ${cs.filter((c) => c.ok).length} de ${cs.length}</b>${cs.map((c, j) => `<div><label><input type="checkbox" data-rqck="${j}" data-i="${i}" ${c.ok ? "checked" : ""}> ${esc(c.t)}</label><button class="btn chico" data-rqckx="${j}" data-i="${i}" aria-label="Quitar ${esc(c.t)}">×</button></div>`).join("")}
+      <input type="text" data-rqckn="${i}" placeholder="Agregar otro soporte y pulsar Enter" aria-label="Agregar soporte"></div>
+      <textarea data-rqi="${i}" data-k="respuesta" rows="2" placeholder="Explicación para la carta de respuesta (opcional)" style="width:100%;margin-top:4px" aria-label="Explicación para la carta">${esc(it.respuesta || "")}</textarea>`;
   }
   function vistaReq() {
     let html = "";
@@ -12342,12 +12468,13 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     const y = q.anio, tieneAn = AN.docs.has(y), tieneLibro = unidadesCQ(y).length > 0, decl = rentaVigente(y);
     const falta = (ok, t, link) => `<li>${ok ? '<span class="chip ok">Cargado</span>' : '<span class="chip advertencia">Falta</span>'} ${t}${ok ? "" : ` — <a href="#" data-nav="${link}">cargar</a>`}</li>`;
     const inp = (k, t, tipo = "text") => `<label>${t}<input type="${tipo}" data-rqc="${k}" value="${esc(q[k] ?? "")}"></label>`;
+    const sel = (k, t, ops) => `<label>${t}<select data-rqc="${k}">${ops.map(([v, x]) => `<option value="${v}" ${(q[k] || "") === v ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
     return `<section class="panel cq-compro"><div class="fila" style="justify-content:space-between;align-items:flex-start">
         <div><h2>Requerimiento ${esc(q.numero)}</h2><p class="sub" style="margin:0">${esc(q.impuesto)} · año gravable ${y}${q.fecha ? ` · del ${esc(fechaLarga(q.fecha))}` : ""} · ${chipVence(q)}</p></div>
         <div class="fila"><button class="btn primario" data-rq="zip" data-id="${esc(q.numero)}">Descargar todo (ZIP)</button><button class="btn" data-rq="excel" data-id="${esc(q.numero)}">Anexos en un solo Excel</button><button class="btn" data-rq="carta" data-id="${esc(q.numero)}">Carta de respuesta (PDF)</button><button class="btn" data-rq="carta-word" data-id="${esc(q.numero)}" title="Para editarla en Word">Carta en Word</button>
           ${q.pdf ? `<button class="btn" data-rq="pdf" data-id="${esc(q.numero)}">PDF recibido</button>` : `<button class="btn" data-rq="subir-pdf">Guardar el PDF recibido</button>`}</div></div>
-      <div class="cq-filtros" style="margin-top:12px">${inp("fecha", "Fecha del requerimiento", "date")}${inp("notificado", "Fecha de notificación", "date")}${inp("plazo", "Plazo (días calendario)", "number")}${inp("expediente", "Expediente")}${inp("proyecto", "Funcionario que proyectó")}${inp("correo", "Correo de respuesta")}${inp("copia", "Con copia a")}${inp("radicado", "Radicado de la respuesta")}<label>Cédula de ${esc(repRQ(q).nombre || "el representante legal")}<input type="text" inputmode="numeric" data-rqcc="${esc(repRQ(q).nombre || "")}" value="${esc(cedulaRep(repRQ(q)))}" placeholder="Para la carta de respuesta"></label></div>
-      <p class="pie"><b>Descargar todo (ZIP)</b> trae un archivo por numeral con el nombre que pide la DIAN, el índice y la carta de respuesta: solo la información pedida, sin cuadres internos. Lo que falta adjuntar (firmas, escaneos y certificados) y los cuadres contra la declaración se ven abajo, en <b>Control interno</b>. Vence a los ${q.plazo || 15} días calendario de la notificación${venceRQ(q) ? `: <b>${esc(fechaLarga(venceRQ(q)))}</b>` : ""}. No responder a tiempo acarrea la sanción del artículo 651 del Estatuto Tributario.</p>
+      <div class="cq-filtros" style="margin-top:12px">${inp("fecha", "Fecha del requerimiento", "date")}${inp("notificado", "Fecha de notificación", "date")}${sel("notifElec", "Notificado por correo electrónico", [["", "No sumar días"], ["si", "Sí: sumar 5 días hábiles"]])}${inp("plazo", "Plazo (días calendario)", "number")}${sel("prorroga", "Prórroga", [["", "Sin solicitar"], ["solicitada", "Solicitada"], ["concedida", "Concedida"], ["negada", "Negada"]])}${q.prorroga ? inp("prorrogaFecha", "Fecha de la solicitud", "date") + inp("prorrogaDias", "Días de prórroga", "number") + inp("prorrogaRad", "Radicado de la prórroga") : ""}${inp("expediente", "Expediente")}${inp("proyecto", "Funcionario que proyectó")}${inp("correo", "Correo de respuesta")}${inp("copia", "Con copia a")}${inp("radicado", "Radicado de la respuesta")}<label>Cédula de ${esc(repRQ(q).nombre || "el representante legal")}<input type="text" inputmode="numeric" data-rqcc="${esc(repRQ(q).nombre || "")}" value="${esc(cedulaRep(repRQ(q)))}" placeholder="Para la carta de respuesta"></label></div>
+      <p class="pie"><b>Descargar todo (ZIP)</b> trae un archivo por numeral con el nombre que pide la DIAN, el índice y la carta de respuesta: solo la información pedida, sin cuadres internos. Lo que falta adjuntar (firmas, escaneos y certificados) y los cuadres contra la declaración se ven abajo, en <b>Control interno</b>. Plazo de ${q.plazo || 15} días calendario${venceRQ(q) ? `: vence el <b>${esc(fechaLarga(venceRQ(q)))}</b>` : ""}${q.notificado && q.notifElec === "si" ? `, contado después de 5 días hábiles de la entrega del correo (art. 566-1 E.T.). Contado de corrido desde la notificación vencería el <b>${esc(fechaLarga(sumarDias(q.notificado, Number(q.plazo || 15))))}</b>, así que conviene no esperar al último día` : ""}${q.prorroga === "concedida" ? `. Incluye la prórroga de ${Number(q.prorrogaDias || 0)} días` : q.prorroga === "solicitada" ? ". La prórroga solicitada no se suma hasta que la DIAN la conceda" : ""}. No responder a tiempo acarrea la sanción del artículo 651 del Estatuto Tributario.</p>
       ${(q.avisos || []).length || q.leidoOCR ? `<div class="aviso ${(q.avisos || []).length ? "advertencia" : "info"}" style="margin-top:10px"><p>${q.leidoOCR ? "Datos leídos del PDF escaneado con OCR: revise número, fechas, correos y el texto de cada numeral. " : ""}${(q.avisos || []).map(esc).join(" ")}</p></div>` : ""}
       ${q.textoLeido ? `<details class="conf" style="margin-top:8px"><summary>Texto leído del requerimiento</summary><div><pre style="white-space:pre-wrap;font-size:12px;margin:0">${esc(q.textoLeido)}</pre></div></details>` : ""}
       <h3 style="margin:14px 0 6px">Información del año ${y} que usan los anexos</h3><ul class="hallazgos">${falta(tieneAn, `Balance por tercero ${y} (Años cerrados)`, "anual:cargar")}${falta(tieneLibro, `Libro auxiliar ${y} (para pasivos, compras y retenciones)`, "consulta:resumen")}${falta(Boolean(decl), `Declaración de renta ${y}${decl ? ` (formulario ${esc(decl.formulario)})` : ""}`, "renta")}</ul></section>
@@ -12361,10 +12488,11 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
       <div class="tabla-env"><table class="lista cq rq-tabla"><thead><tr><th>N.°</th><th>Solicitud de la DIAN</th><th>Estado y responsable</th><th class="num">Documento</th></tr></thead><tbody>
       ${q.items.map((it, i) => { const fmtN = formatoNumeralRQ(it, null); const arch = fmtN ? nombreArchRQ(q, it, it.tipo === "cambio" ? "pdf" : fmtN) : ""; return `<tr><td><b>${it.n}</b></td>
         <td class="cq-conc" style="max-width:520px">${it.agregado ? `<textarea data-rqi="${i}" data-k="texto" rows="2" placeholder="Escriba lo que pide la DIAN en este numeral" style="width:100%" aria-label="Texto del numeral">${esc(it.texto || "")}</textarea>` : esc(textoItem(it, q))}<small><select data-rqi="${i}" data-k="tipo" aria-label="Anexo que responde este numeral" title="Anexo que responde este numeral" style="padding:1px 4px;margin:2px 0">${Object.entries(TIPO_RQ).map(([k, t]) => `<option value="${k}" ${it.tipo === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>${it.tipo === "costos" ? ` · renglones <input type="text" data-rqi="${i}" data-k="renglones" value="${esc(it.renglones || "")}" style="width:120px;padding:1px 4px" aria-label="Renglones">` : ""}</small>
-          <textarea data-rqi="${i}" data-k="notas" rows="1" placeholder="Notas" style="width:100%;margin-top:4px" aria-label="Notas">${esc(it.notas || "")}</textarea></td>
+          ${q.leidoOCR && !it.agregado ? `<details style="margin:4px 0"><summary style="cursor:pointer;font-size:12px">Corregir el texto leído</summary><textarea data-rqi="${i}" data-k="texto" rows="5" style="width:100%" aria-label="Texto del numeral">${esc(it.texto || "")}</textarea></details>` : ""}${checksRQ(it, i)}
+          <textarea data-rqi="${i}" data-k="notas" rows="1" placeholder="Notas internas" style="width:100%;margin-top:4px" aria-label="Notas">${esc(it.notas || "")}</textarea></td>
         <td><select data-rqi="${i}" data-k="estado" aria-label="Estado">${ESTADOS_RQ.map(([v, t]) => `<option value="${v}" ${it.estado === v ? "selected" : ""}>${t}</option>`).join("")}</select>
           <input type="text" data-rqi="${i}" data-k="resp" value="${esc(it.resp || "")}" placeholder="Responsable" style="width:130px;margin-top:4px;display:block" aria-label="Responsable"></td>
-        <td class="num">${it.tipo === "costos" ? renglonesRQ(it).map((r) => `<button class="btn primario chico" style="margin:0 0 4px" data-rq="archivo-r" data-id="${esc(q.numero)}" data-n="${it.n}" data-r="${r}" title="${esc(nombreRenglonRQ(q, it, r))}">Renglón ${r} · ${esc(R110[r].split(" ").slice(0, 3).join(" "))}</button>`).join("<br>") + `<small>Un Excel por renglón, como lo pide la DIAN</small>` : fmtN ? `<button class="btn primario chico" data-rq="archivo-n" data-id="${esc(q.numero)}" data-n="${it.n}">Descargar ${it.tipo === "eeff" || it.tipo === "mayor" ? "PDF" : it.tipo === "cambio" ? "" : "Excel"}</button><small>${esc(arch)}</small>` : `<small>Documento que adjunta usted</small>`}${adjuntosRQ(q, it)}</td></tr>`; }).join("")}
+        <td class="num">${it.tipo === "costos" ? renglonesRQ(it).map((r) => `<button class="btn primario chico" style="margin:0 0 4px" data-rq="archivo-r" data-id="${esc(q.numero)}" data-n="${it.n}" data-r="${r}" title="${esc(nombreRenglonRQ(q, it, r))}">Renglón ${r} · ${esc(R110[r].split(" ").slice(0, 3).join(" "))}</button>`).join("<br>") + `<small>Un Excel por renglón, como lo pide la DIAN</small>` : fmtN ? `<button class="btn primario chico" data-rq="archivo-n" data-id="${esc(q.numero)}" data-n="${it.n}">Descargar ${it.tipo === "eeff" || it.tipo === "mayor" ? "PDF" : it.tipo === "cambio" ? "" : "Excel"}</button><small>${esc(arch)}</small>` : `<small>Documento que adjunta usted</small>`}${["otro", "auxiliar"].includes(it.tipo) && datosNumeralRQ(it, q).nits.length ? `<br><button class="btn chico" style="margin-top:4px" data-rq="guia" data-id="${esc(q.numero)}" data-n="${it.n}" title="Movimientos y pagos de los terceros del numeral, para buscar los soportes">Guía de soportes (Excel)</button><small>Uso interno: no va a la DIAN</small>` : ""}${adjuntosRQ(q, it)}</td></tr>`; }).join("")}
       </tbody></table></div>
       <div class="fila" style="margin-top:12px;justify-content:space-between"><span class="pie" style="margin:0">Los anexos se arman con la contabilidad y se cuadran contra el renglón declarado; las diferencias quedan señaladas en cada hoja para explicarlas antes de enviar.</span>
         ${RQ.confirmar === q.numero ? `<span><button class="btn chico peligro" data-rq="borrar" data-id="${esc(q.numero)}">Eliminar</button> <button class="btn chico" data-rq="cancelar">No</button></span>` : `<button class="btn chico" data-rq="pedir-borrar" data-id="${esc(q.numero)}">Eliminar requerimiento</button>`}</div></section>`;
@@ -12382,6 +12510,7 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     else if (a === "control" && q) revisarRQ(q);
     else if (a === "archivo-n" && q) archivoNumeralRQ(q, Number(t.dataset.n));
     else if (a === "archivo-r" && q) archivoRenglonRQ(q, Number(t.dataset.n), Number(t.dataset.r));
+    else if (a === "guia" && q) guiaRQ(q, Number(t.dataset.n));
     else if (a === "zip" && q) zipRQ(q);
     else if (a === "carta" && q) cartaRQ(q, null, "pdf");
     else if (a === "carta-word" && q) cartaRQ(q, null, "word");
@@ -12407,9 +12536,10 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
       if (!base.length) { toast("No se encontraron numerales."); return; }
       const usados = new Set();
       nuevos = base.map((it, i) => {
-        const j = q.items.findIndex((x, k) => !usados.has(k) && x.tipo === it.tipo && it.tipo !== "otro");
+        const propio = modo === "releer" ? q.items.findIndex((x, k) => !usados.has(k) && x.texto === it.texto) : -1;
+        const j = propio >= 0 ? propio : q.items.findIndex((x, k) => !usados.has(k) && x.tipo === it.tipo && !["otro", "auxiliar"].includes(it.tipo));
         const ant = j >= 0 ? (usados.add(j), q.items[j]) : null;
-        return { n: i + 1, ...it, tipoManual: Boolean(it.tipoManual), estado: ant?.estado || "pendiente", resp: ant?.resp || "", notas: ant?.notas || "" };
+        return { n: i + 1, ...it, tipoManual: Boolean(it.tipoManual), ...conservarRQ(ant || {}) };
       });
     }
     q.items = nuevos;
@@ -12429,6 +12559,18 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     if (b.dataset.rqadjquitar) borrarAdjRQ(q, Number(b.dataset.n), b.dataset.rqadjquitar);
     else bajarAdjRQ(q, Number(b.dataset.n), b.dataset.rqadjbajar);
   });
+  // Soportes por numeral: marcar, quitar y agregar.
+  const itemCk = (i) => { const q = RQ.docs.get(RQ.sel), it = q?.items[Number(i)]; if (it) it.checks = soportesRQ(it).map((c) => ({ ...c })); return { q, it }; };
+  document.addEventListener("change", (ev) => {
+    const el = ev.target; if (!el.dataset) return;
+    if (el.dataset.rqck !== undefined) { const { q, it } = itemCk(el.dataset.i); if (!it) return; it.checks[Number(el.dataset.rqck)].ok = el.checked; if (it.estado === "pendiente") it.estado = "proceso"; guardarRQ(q); render(); }
+    else if (el.dataset.rqckn !== undefined && el.value.trim()) { const { q, it } = itemCk(el.dataset.rqckn); if (!it) return; it.checks.push({ t: el.value.trim(), ok: false }); guardarRQ(q); render(); }
+  });
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest?.("[data-rqckx]"); if (!b) return;
+    const { q, it } = itemCk(b.dataset.i); if (!it) return;
+    it.checks.splice(Number(b.dataset.rqckx), 1); guardarRQ(q); render();
+  });
   /** Guarda la cédula en todos los registros de esa persona (firmantes y cambios de firmantes). */
   async function guardarCedula(nombre, cc) {
     const n = clon(S.cfg), k = claveFirma(nombre);
@@ -12444,7 +12586,7 @@ La fecha de autorización para publicar y quién la autoriza se revelan en las n
     if (el.dataset.rqn) { RQ.nuevo[el.dataset.rqn] = el.value; if (el.dataset.rqn === "fecha" && !RQ.nuevo.notificado) RQ.nuevo.notificado = el.value; if (el.type === "date") render(); return true; }
     const q = RQ.docs.get(RQ.sel); if (!q) return false;
     if (el.dataset.rqi !== undefined) { const it = q.items[Number(el.dataset.rqi)]; it[el.dataset.k] = el.value; if (el.dataset.k === "tipo") it.tipoManual = true; guardarRQ(q).then(() => { if (el.tagName === "SELECT") render(); }); return true; }
-    if (el.dataset.rqc) { q[el.dataset.rqc] = el.dataset.rqc === "plazo" ? Number(el.value) : el.value; guardarRQ(q).then(render); return true; }
+    if (el.dataset.rqc) { q[el.dataset.rqc] = ["plazo", "prorrogaDias"].includes(el.dataset.rqc) ? Number(el.value) : el.value; guardarRQ(q).then(render); return true; }
     return false;
   }
   function entradaReq(el) {
